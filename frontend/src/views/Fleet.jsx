@@ -68,6 +68,7 @@ function ModelCard({ m, nodesById }) {
       <div className="chips">
         {m.cluster && <span className="chip chip-muted">TP=2 cluster</span>}
         <span className="chip chip-muted">{m.engine}</span>
+        {m.discovered && <span className="chip chip-muted" title="Found in LiteLLM automatically; add it to config.yaml models: to set identity or aliases">auto</span>}
         {m.engine === 'ollama' && m.ollama_loaded != null && (
           m.ollama_loaded
             ? <span className="chip chip-live">in memory</span>

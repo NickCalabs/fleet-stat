@@ -57,6 +57,9 @@ nodes:
 # Served models. `name` must match the LiteLLM model_group (the public model
 # name); `aliases` are other LiteLLM names routing to the same backend.
 # vllm_instance is the vLLM /metrics instance label in Prometheus.
+# Models are discovered automatically from LiteLLM (/model/info): any deployment on a
+# LAN endpoint not listed here gets a card, probed via /v1/models and vLLM /metrics.
+# List a model here only to add identity, aliases, cluster info or a Prometheus target.
 models:
   - name: Qwen3-32B
     hosts: [gpu-box]

@@ -15,6 +15,9 @@ def load_config():
         for a in m.get("aliases") or []:
             models_by_name.setdefault(a, m)
     cfg["_models_by_name"] = models_by_name
+    # Hand-written entries; discovery.py appends auto-found models to cfg["models"].
+    cfg["_configured_models"] = list(cfg.get("models", []))
+    cfg["_configured_by_name"] = dict(models_by_name)
 
     ip_to_harness = {}
     alias_to_harness = {}

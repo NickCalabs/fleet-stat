@@ -135,3 +135,11 @@ disposable (drop it and it re-backfills).
 ## License
 
 MIT
+
+## New models show up on their own
+
+FleetStat reads LiteLLM's routing table every 30 s. Load a new model, add it to
+LiteLLM, and its card appears (marked **auto**) with live status, queue and KV cache.
+No FleetStat or Prometheus change is needed. Add it under `models:` in `config.yaml`
+only when you want to set identity, aliases or cluster info. Endpoints that never
+answer stay hidden; a model that goes away keeps its card (down) for 24 h.

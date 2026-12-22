@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from .config import resolve_harness
+from .discovery import Discovery
 
 log = logging.getLogger("fleet-stat")
 
@@ -21,6 +22,7 @@ state = {
     "litellm": {"ts": 0, "up": False, "keys": {}, "error": None},
     "ollama": {},  # node_id -> {"loaded": [names], "ts": ...}
     "comfy": {},   # model name -> {"up", "running", "pending", "vram_*", ...}
+    "discovery": {"ts": 0, "models": {}, "error": None},  # auto-found from LiteLLM
 }
 
 PROM_QUERIES = {
@@ -150,7 +152,10 @@ def _assemble_prom(cfg, data):
             "hidden": bool(m.get("hidden")), "aliases": m.get("aliases") or [],
         }
         vi = m.get("vllm_instance")
-        if m.get("engine") == "vllm" and vi:
+        if m.get("discovered"):
+            entry.update(state["discovery"]["models"].get(m["name"]) or {"up": False})
+            entry["discovered"] = True
+        elif m.get("engine") == "vllm" and vi:
             entry["up"] = up.get(vi, 0) == 1 and vi in v_running
             if vi in v_running:
                 metric, running = v_running[vi]
@@ -461,6 +466,7 @@ def start_pollers(cfg, store):
         asyncio.create_task(poll_litellm(cfg, store)),
         asyncio.create_task(poll_ollama_nodes(cfg, store)),
         asyncio.create_task(poll_comfy(cfg)),
+        asyncio.create_task(Discovery(cfg, store, state).run()),
     ]
     if (cfg["sources"].get("openwebui") or {}).get("db_path"):
         tasks.append(asyncio.create_task(poll_owui(cfg)))
