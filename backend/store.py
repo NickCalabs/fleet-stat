@@ -177,6 +177,30 @@ class Store:
                     (model, node, kind, mem, tps, now, now, peak))
             self._con.commit()
 
+    def speeds(self, days=7):
+        """{model: (tok/s, how)} from LiteLLM request timings. Streamed requests
+        give pure generation speed; else whole-request speed (includes prefill)."""
+        import statistics
+        since = time.time() - days * 86400
+        with self._lock:
+            rows = self._con.execute(
+                """SELECT model_group, completion_tokens, end_ts - completion_start_ts,
+                          end_ts - start_ts FROM requests
+                   WHERE start_ts > ? AND completion_tokens >= 100 AND status = 'success'
+                     AND end_ts > start_ts""", (since,)).fetchall()
+        stream, whole = {}, {}
+        for m, toks, gen_s, tot_s in rows:
+            if gen_s and gen_s > 1:
+                stream.setdefault(m, []).append(toks / gen_s)
+            whole.setdefault(m, []).append(toks / tot_s)
+        out = {}
+        for m in whole:
+            if len(stream.get(m, [])) >= 3:
+                out[m] = (statistics.median(stream[m]), "streamed")
+            elif len(whole[m]) >= 3:
+                out[m] = (statistics.median(whole[m]), "whole request")
+        return out
+
     def footprints(self):
         with self._lock:
             return [dict(r) for r in self._con.execute("SELECT * FROM footprints")]

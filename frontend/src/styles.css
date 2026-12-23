@@ -259,3 +259,6 @@ table.totals { width: 100%; border-collapse: collapse; overflow-x: auto; }
 .btn { background: none; border: 1px solid var(--border); color: inherit; border-radius: 8px;
   padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .btn:disabled { opacity: .4; cursor: default; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.seg-btn { background: none; border: 0; color: var(--muted); padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+.seg-on { background: var(--border); color: #fff; }

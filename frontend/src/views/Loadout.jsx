@@ -72,6 +72,9 @@ function NodeRow({ n, colors }) {
         <span className="chips">
           {n.profile && <span className="chip chip-live" title="buddha-mode profile">profile: {n.profile.name}</span>}
           {n.profile?.auto_return && <span className="chip chip-muted">auto-return {n.profile.auto_return}</span>}
+          {n.link && (n.link.linked
+            ? <span className="chip chip-live" title="One model split across these machines (tensor parallel)">linked with {n.link.peers.join(', ')} · {n.link.models.join(', ')}</span>
+            : <span className="chip chip-muted">not linked (can pair with {n.link.peers.join(', ')})</span>)}
           {n.stale && <span className="chip chip-down">no fresh report</span>}
         </span>
       </div>

@@ -65,6 +65,33 @@ def _aliases(m, endpoint, routes):
     return [m["name"], *(m.get("aliases") or [])] if m else []
 
 
+def link_groups(cfg, nodes):
+    """Nodes sharing `cluster:` in config can be linked (one model split across
+    them, tensor parallel). Linked = a cluster model is loaded on every member
+    right now. Sets n["link"] on each member and returns the groups."""
+    cluster_models = {m["name"] for m in cfg["models"] if m.get("cluster")}
+    by_id = {n["id"]: n for n in nodes}
+    groups = {}
+    for n in cfg["nodes"]:
+        if n.get("cluster"):
+            groups.setdefault(n["cluster"], []).append(n["id"])
+    out = []
+    for gid, members in groups.items():
+        if len(members) < 2:
+            continue
+        loaded = [{b.get("model") for d in by_id[m]["devices"] for b in d["blocks"]}
+                  if m in by_id else set() for m in members]
+        shared = sorted(set.intersection(*loaded) & cluster_models) if loaded else []
+        g = {"id": gid, "nodes": members, "linked": bool(shared), "models": shared,
+             "label": " + ".join(by_id[m]["label"] if m in by_id else m for m in members)}
+        out.append(g)
+        for m in members:
+            if m in by_id:
+                by_id[m]["link"] = {"group": gid, "linked": g["linked"], "models": shared,
+                                    "peers": [p for p in members if p != m]}
+    return out
+
+
 def build_loadout(cfg, state, model_status):
     """model_status: {model name: fleet entry with up/running/gen_tps/...}."""
     now = time.time()
@@ -156,7 +183,8 @@ def build_loadout(cfg, state, model_status):
             if hp:
                 up_eps.add(f"{hp[0]}:{hp[1]}")
     down = sorted(name for ep, names in routes.items() if ep not in up_eps for name in names)
+    groups = link_groups(cfg, nodes)
     return {"ts": now, "nodes": [x for x in nodes if x["devices"] or x["profile"]],
-            "aliases_down": down,
+            "aliases_down": down, "groups": groups,
             "collector": {"ts": gpus_state.get("ts"),
                           "stale": not gpus_state.get("ts") or now - gpus_state["ts"] > STALE_S}}

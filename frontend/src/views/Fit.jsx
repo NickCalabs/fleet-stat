@@ -4,66 +4,82 @@ import { STATUS, INK, slotMap } from '../theme.js'
 
 const gb = (mib) => (mib == null ? '—' : (mib / 1024).toFixed(mib >= 10240 ? 0 : 1) + ' GB')
 const KEY = 'fleetstat-fit-plan'
+const MODE_KEY = 'fleetstat-fit-link-mode'
 const SOURCE_TEXT = { measured: 'measured', config: 'set in config', estimate: 'estimate from disk' }
 
-function footprint(it, nodeId) {
-  const here = it.per_node[nodeId]
-  if (here) return { mem: here.mem_mib, source: here.source, here: true }
-  return { mem: it.default_mem_mib, source: it.default_source, here: false }
+function load(key, dflt) {
+  try { return JSON.parse(localStorage.getItem(key)) || dflt } catch { return dflt }
 }
 
-function PlanCard({ node, keys, items, colors, onAdd, onRemove }) {
-  const chosen = keys.map((k) => items[k]).filter(Boolean)
-  const parts = chosen.map((it) => ({ it, ...footprint(it, node.id) }))
+// Size of an item on one machine.
+function onNode(it, nodeId) {
+  if (it.cluster_nodes) {   // a split model run whole on one machine
+    const vals = it.cluster_nodes.map((n) => it.per_node[n]).filter(Boolean)
+    const whole = vals.length === it.cluster_nodes.length
+      ? vals.reduce((a, v) => a + v.mem_mib, 0) : (it.default_mem_mib || 0) * it.cluster_nodes.length
+    return { mem: whole, text: 'whole model, not split', here: false }
+  }
+  const here = it.per_node[nodeId]
+  if (here) return { mem: here.mem_mib, text: SOURCE_TEXT[here.source], here: true }
+  return { mem: it.default_mem_mib, text: it.default_mem_mib == null ? 'size unknown' : 'untested here', here: false }
+}
+
+// Size of an item split across a linked group (total over all members).
+function onGroup(it, members) {
+  const vals = members.map((n) => it.per_node[n]).filter(Boolean)
+  if (it.cluster_nodes && vals.length === members.length) {
+    const measured = vals.every((v) => v.source === 'measured')
+    return { mem: vals.reduce((a, v) => a + v.mem_mib, 0),
+             text: measured ? 'measured' : SOURCE_TEXT[vals[0].source], here: true }
+  }
+  const one = vals[0] || null
+  const mem = one ? one.mem_mib : it.default_mem_mib
+  return { mem, text: mem == null ? 'size unknown' : 'untested split', here: false }
+}
+
+function PlanCard({ title, sub, chips, total, parts, perNode, options, sizeOf, colors, onAdd, onRemove, note }) {
   const used = parts.reduce((a, p) => a + (p.mem || 0), 0)
-  const total = node.total_mib || used || 1
-  const over = used - total
-  const unknown = parts.filter((p) => p.mem == null)
-  const options = Object.values(items).filter((it) => !keys.includes(it.key))
+  const cap = total || used || 1
+  const over = used - cap
   return (
     <div className="card">
       <div className="card-head">
-        <span className="card-title">{node.label}</span>
+        <span className="card-title">{title}</span>
         <span className="status" style={{ color: over > 0 ? STATUS.critical : STATUS.good }}>
           <span className="dot dot-sm" style={{ background: over > 0 ? STATUS.critical : STATUS.good }} />
-          {over > 0 ? `over by ${gb(over)}` : `fits · ${gb(total - used)} free`}
+          {over > 0 ? `over by ${gb(over)}` : `fits · ${gb(cap - used)} free`}
         </span>
       </div>
-      <div className="card-sub">{node.device}{node.unified ? ' · unified memory' : ''} · {gb(node.total_mib)}</div>
+      <div className="card-sub">{sub}</div>
+      {chips}
       <div className="lo-bar">
         {parts.map((p) => (
           <div key={p.it.key} className={`lo-seg ${p.here ? '' : 'lo-seg-guess'}`}
             style={{ flexGrow: p.mem || 0, background: colors[p.it.key] || INK.muted }}
             title={`${p.it.label}: ${gb(p.mem)}`}>
-            {(p.mem || 0) / Math.max(total, used) > 0.12 && <span>{p.it.label} · {gb(p.mem)}</span>}
+            {(p.mem || 0) / Math.max(cap, used) > 0.12 && <span>{p.it.label} · {gb(p.mem)}</span>}
           </div>
         ))}
         {over < 0 && <div className="lo-seg lo-seg-free" style={{ flexGrow: -over }} />}
       </div>
+      {perNode && <div className="card-sub" style={{ margin: 0 }}>{perNode(used)}</div>}
       {parts.map((p) => (
         <div key={p.it.key} className="lo-block">
           <span className="lo-swatch" style={{ background: colors[p.it.key] || INK.muted }} />
           <span className="lo-name">{p.it.label}</span>
           <span className="kv-val">{gb(p.mem)}</span>
-          <span className="chip chip-muted" title={p.here ? '' : 'Footprint taken from another machine'}>
-            {p.mem == null ? 'size unknown' : p.here ? SOURCE_TEXT[p.source] : 'untested here'}
-          </span>
+          <span className="chip chip-muted">{p.text}</span>
           {p.it.tok_s && <span className="kv-val">~{Math.round(p.it.tok_s)} tok/s</span>}
-          {p.it.cluster_nodes && <span className="chip chip-muted">spans {p.it.cluster_nodes.join(' + ')}</span>}
-          {!p.it.on_disk.includes(node.id) && p.it.on_disk.length > 0 && !p.here &&
-            <span className="chip chip-muted">not on disk here</span>}
-          <button className="lo-x" onClick={() => onRemove(node.id, p.it)} title="Remove">×</button>
+          <button className="lo-x" onClick={() => onRemove(p.it)} title="Remove">×</button>
           {p.it.note && <div className="card-sub lo-note">{p.it.note}</div>}
         </div>
       ))}
-      {unknown.length > 0 && <div className="card-sub">Sizes unknown for {unknown.map((p) => p.it.label).join(', ')}.</div>}
-      <select className="lo-add" value="" onChange={(e) => e.target.value && onAdd(node.id, items[e.target.value])}>
+      {note && <div className="card-sub" style={{ margin: 0 }}>{note}</div>}
+      <select className="lo-add" value="" onChange={(e) => e.target.value && onAdd(options.find((o) => o.key === e.target.value))}>
         <option value="">+ add a model or job…</option>
         {options.map((it) => {
-          const f = footprint(it, node.id)
-          return <option key={it.key} value={it.key}>
-            {it.label} — {gb(f.mem)}{f.here ? '' : ' (untested here)'}
-          </option>
+          const f = sizeOf(it)
+          return <option key={it.key} value={it.key}>{it.label} — {gb(f.mem)}{f.here ? '' : ` (${f.text})`}</option>
         })}
       </select>
     </div>
@@ -72,54 +88,119 @@ function PlanCard({ node, keys, items, colors, onAdd, onRemove }) {
 
 export default function Fit() {
   const { data, stale } = usePoll('/api/fit', 60000)
-  // Only machines you changed are stored; the rest always show what is loaded now.
-  const [edits, setEdits] = useState(() => {
-    try { return JSON.parse(localStorage.getItem(KEY)) || {} } catch { return {} }
-  })
+  const [edits, setEdits] = useState(() => load(KEY, {}))
+  const [modes, setModes] = useState(() => load(MODE_KEY, {}))
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(edits)) }, [edits])
-  const current = useMemo(() => data
+  useEffect(() => { localStorage.setItem(MODE_KEY, JSON.stringify(modes)) }, [modes])
+  const nodeCurrent = useMemo(() => data
     ? Object.fromEntries(data.nodes.map((n) => [n.id, n.current])) : {}, [data])
-  const plan = { ...current, ...edits }
   if (!data) return <div className="empty">{stale ? 'Fit data unavailable.' : 'Loading…'}</div>
 
   const items = Object.fromEntries(data.items.map((i) => [i.key, i]))
-  // Colour slots go to what is placed first, so the bars stay distinct.
-  const placed = [...new Set(data.nodes.flatMap((n) => plan[n.id] || []))]
-    .filter((k) => items[k]?.kind === 'model')
+  const byId = Object.fromEntries(data.nodes.map((n) => [n.id, n]))
+  const groupOf = {}
+  data.groups.forEach((g) => g.nodes.forEach((n) => { groupOf[n] = g }))
+  const modeOf = (g) => modes[g.id] || (g.linked ? 'linked' : 'unlinked')
+
+  // What is loaded now, per plan slot ("node" or "group:<id>").
+  const current = {}
+  data.nodes.forEach((n) => {
+    const g = groupOf[n.id]
+    // Unlinking stops the split model, so a member's own slot starts without it.
+    current[n.id] = g ? n.current.filter((k) => !g.models.includes(k)) : n.current
+  })
+  data.groups.forEach((g) => { current['group:' + g.id] = g.models })
+  const plan = { ...current, ...edits }
+
+  const placed = [...new Set(Object.values(plan).flat())].filter((k) => items[k]?.kind === 'model')
   const colors = slotMap([...placed, ...data.items.map((i) => i.key).filter((k) => !placed.includes(k))])
-  const nodesOf = (nodeId, it) => (it.cluster_nodes && it.cluster_nodes.includes(nodeId)
-    ? it.cluster_nodes : [nodeId])
-  const add = (nodeId, it) => setEdits((e) => {
-    const next = { ...e }
-    nodesOf(nodeId, it).forEach((n) => { next[n] = [...new Set([...(plan[n] || []), it.key])] })
-    return next
+  const add = (slot, it) => setEdits((e) => ({ ...e, [slot]: [...new Set([...(plan[slot] || []), it.key])] }))
+  const remove = (slot, it) => setEdits((e) => ({ ...e, [slot]: (plan[slot] || []).filter((k) => k !== it.key) }))
+  const changed = Object.keys(edits).some((s) =>
+    JSON.stringify([...edits[s]].sort()) !== JSON.stringify([...(current[s] || [])].sort()))
+    || data.groups.some((g) => modes[g.id] && modes[g.id] !== (g.linked ? 'linked' : 'unlinked'))
+
+  const cards = []
+  const done = new Set()
+  data.nodes.forEach((n) => {
+    const g = groupOf[n.id]
+    if (g && done.has(g.id)) return
+    if (g) {
+      done.add(g.id)
+      const members = g.nodes.filter((m) => byId[m])
+      const mode = modeOf(g)
+      const toggle = (
+        <div className="chips">
+          <span className={`chip ${g.linked ? 'chip-live' : 'chip-muted'}`}>
+            now: {g.linked ? `linked · ${g.models.join(', ')}` : 'not linked'}
+          </span>
+          <span className="seg">
+            {['linked', 'unlinked'].map((m) => (
+              <button key={m} className={`seg-btn ${mode === m ? 'seg-on' : ''}`}
+                onClick={() => setModes((x) => ({ ...x, [g.id]: m }))}>{m === 'linked' ? 'Plan linked' : 'Plan unlinked'}</button>
+            ))}
+          </span>
+        </div>
+      )
+      if (mode === 'linked') {
+        const slot = 'group:' + g.id
+        const keys = plan[slot] || []
+        const total = members.reduce((a, m) => a + (byId[m].total_mib || 0), 0)
+        cards.push(
+          <PlanCard key={slot} title={`${g.label} (linked)`} colors={colors}
+            sub={`${members.length} × ${byId[members[0]].device} · ${gb(total)} pooled · each model is split across all ${members.length} (tensor parallel)`}
+            chips={toggle} total={total}
+            parts={keys.map((k) => items[k]).filter(Boolean).map((it) => ({ it, ...onGroup(it, members) }))}
+            perNode={(used) => `Each machine: ${gb(used / members.length)} of ${gb(byId[members[0]].total_mib)}`}
+            options={data.items.filter((it) => !keys.includes(it.key))}
+            sizeOf={(it) => onGroup(it, members)}
+            onAdd={(it) => add(slot, it)} onRemove={(it) => remove(slot, it)} />)
+      } else {
+        members.forEach((m, i) => {
+          const node = byId[m]
+          const keys = plan[m] || []
+          const stops = g.linked ? g.models : []
+          cards.push(
+            <PlanCard key={m} title={node.label} colors={colors}
+              sub={`${node.device}${node.unified ? ' · unified memory' : ''} · ${gb(node.total_mib)} · on its own`}
+              chips={i === 0 ? toggle : null} total={node.total_mib}
+              parts={keys.map((k) => items[k]).filter(Boolean).map((it) => ({ it, ...onNode(it, m) }))}
+              note={i === 0 && stops.length ? `Unlinking stops ${stops.join(', ')}; it needs all of ${g.label}.` : null}
+              options={data.items.filter((it) => !keys.includes(it.key))}
+              sizeOf={(it) => onNode(it, m)}
+              onAdd={(it) => add(m, it)} onRemove={(it) => remove(m, it)} />)
+        })
+      }
+      return
+    }
+    const keys = plan[n.id] || []
+    cards.push(
+      <PlanCard key={n.id} title={n.label} colors={colors}
+        sub={`${n.device}${n.unified ? ' · unified memory' : ''} · ${gb(n.total_mib)}`}
+        total={n.total_mib}
+        parts={keys.map((k) => items[k]).filter(Boolean).map((it) => ({ it, ...onNode(it, n.id) }))}
+        options={data.items.filter((it) => !keys.includes(it.key))}
+        sizeOf={(it) => onNode(it, n.id)}
+        onAdd={(it) => add(n.id, it)} onRemove={(it) => remove(n.id, it)} />)
   })
-  const remove = (nodeId, it) => setEdits((e) => {
-    const next = { ...e }
-    nodesOf(nodeId, it).forEach((n) => { next[n] = (plan[n] || []).filter((k) => k !== it.key) })
-    return next
-  })
-  const changed = Object.keys(edits).some((n) =>
-    JSON.stringify([...edits[n]].sort()) !== JSON.stringify([...(current[n] || [])].sort()))
+
   return (
     <div className="lo">
       <div className="card card-slim">
         <div className="card-head">
           <span className="card-title">Plan a loadout</span>
-          <button className="btn" disabled={!changed} onClick={() => setEdits({})}>Reset to what is loaded now</button>
+          <button className="btn" disabled={!changed}
+            onClick={() => { setEdits({}); setModes({}) }}>Reset to what is loaded now</button>
         </div>
         <div className="card-sub" style={{ margin: 0 }}>
           Add or remove models per machine to see what fits. This only plans; nothing is loaded or stopped.
-          Sizes are measured when FleetStat has seen the model running there, else estimated from the weights on disk.
+          The list holds every model FleetStat knows: seen running, set in config, or on disk on any machine.
+          "measured" = seen loaded on that machine; "estimate from disk" = weights there × 1.2;
+          "untested here" = size taken from another machine. None of these prove a model runs on that hardware.
           {changed ? ' Showing your plan (saved in this browser).' : ' Showing what is loaded now.'}
         </div>
       </div>
-      <div className="lo-nodes">
-        {data.nodes.map((n) => (
-          <PlanCard key={n.id} node={n} keys={plan[n.id] || []} items={items} colors={colors}
-            onAdd={add} onRemove={remove} />
-        ))}
-      </div>
+      <div className="lo-nodes">{cards}</div>
     </div>
   )
 }

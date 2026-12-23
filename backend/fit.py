@@ -21,9 +21,7 @@ def record_observations(store, loadout):
             for b in d["blocks"]:
                 if b["mem_mib"] < 32:
                     continue          # idle CUDA context, not a footprint
-                tps = None
-                if b.get("running") == 1 and (b.get("gen_tps") or 0) > 1:
-                    tps = b["gen_tps"]   # single stream: a fair speed sample
+                tps = None   # speed comes from LiteLLM request timings (store.speeds)
                 rows.append((b.get("model") or b["label"], n["id"], b["mem_mib"], tps,
                              b["kind"]))
     if rows:
@@ -62,8 +60,6 @@ def build_fit(cfg, store, loadout):
         it["per_node"][r["node"]] = {"mem_mib": r.get("peak_mib") or r["mem_mib"],
                                      "current_mib": r["mem_mib"], "source": "measured",
                                      "last_seen": r["last_seen"]}
-        if r["tok_s"]:
-            it["tok_s"], it["tok_s_source"] = r["tok_s"], "measured"
 
     # 2. config catalog
     for c in cfg.get("catalog") or []:
@@ -75,6 +71,12 @@ def build_fit(cfg, store, loadout):
         it["note"] = c.get("note") or it["note"]
         if c.get("label"):
             it["label"] = c["label"]
+
+    # measured speed from LiteLLM request timings beats config seeds
+    for name, (tps, how) in store.speeds().items():
+        if name in items or name in models:
+            it = item(name)
+            it["tok_s"], it["tok_s_source"] = tps, how
 
     # 3. library (on disk) -> estimate. Weights present on every node of a
     #    cluster (e.g. two Sparks) are assumed split across it (tensor parallel).
@@ -125,4 +127,4 @@ def build_fit(cfg, store, loadout):
     order = {"model": 0, "process": 1}
     out = sorted(items.values(), key=lambda i: (order.get(i["kind"], 2),
                                                  -(i["default_mem_mib"] or 0)))
-    return {"ts": now, "nodes": nodes, "items": out}
+    return {"ts": now, "nodes": nodes, "items": out, "groups": loadout.get("groups") or []}
