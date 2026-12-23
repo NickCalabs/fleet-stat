@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS session_request_map (
 """
 
 EVENT_LEVELS = ("info", "warn", "error")
+RECENT_SPEED_SAMPLES = 30
 
 REQUEST_COLS = [
     "request_id", "start_ts", "end_ts", "completion_start_ts",
@@ -192,7 +193,7 @@ class Store:
                     (model, node, kind, mem, tps, now, now, peak))
             self._con.commit()
 
-    def speeds(self, days=7):
+    def speeds(self, days=7):  # median of the newest RECENT_SPEED_SAMPLES requests
         """{model: (tok/s, how)} from LiteLLM request timings. Streamed requests
         give pure generation speed; else whole-request speed (includes prefill)."""
         import statistics
@@ -202,9 +203,11 @@ class Store:
                 """SELECT model_group, completion_tokens, end_ts - completion_start_ts,
                           end_ts - start_ts FROM requests
                    WHERE start_ts > ? AND completion_tokens >= 100 AND status = 'success'
-                     AND end_ts > start_ts""", (since,)).fetchall()
+                     AND end_ts > start_ts ORDER BY start_ts DESC""", (since,)).fetchall()
         stream, whole = {}, {}
         for m, toks, gen_s, tot_s in rows:
+            if len(whole.get(m, [])) >= RECENT_SPEED_SAMPLES:
+                continue      # newest requests only: a swapped build shows up fast
             if gen_s and gen_s > 1:
                 stream.setdefault(m, []).append(toks / gen_s)
             whole.setdefault(m, []).append(toks / tot_s)
