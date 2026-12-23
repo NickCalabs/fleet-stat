@@ -99,6 +99,8 @@ def build_fit(cfg, store, loadout):
             it["per_node"].setdefault(r["node"], {"mem_mib": est, "source": "estimate"})
         if not it["engine"]:
             it["engine"] = "ollama" if r.get("source") == "ollama" else "vllm"
+        if r.get("size_bytes"):
+            it["weights_mib"] = max(it.get("weights_mib") or 0, r["size_bytes"] / 2**20)
         it["params"] = it.get("params") or r.get("params")
         it["quant"] = it.get("quant") or r.get("quant")
 

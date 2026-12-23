@@ -406,6 +406,10 @@ async def poll_ollama_nodes(cfg, store):
                         "loaded": [m["name"] for m in ps.get("models", [])],
                         "sizes": {m["name"]: m.get("size_vram") or m.get("size") or 0
                                   for m in ps.get("models", [])},
+                        # ollama reports size_vram == size when fully on the GPU
+                        "on_gpu": (all((m.get("size_vram") or 0) >= (m.get("size") or 1)
+                                       for m in ps.get("models", []))
+                                   if ps.get("models") else None),
                         "ts": time.time(),
                     }
                 except Exception as e:

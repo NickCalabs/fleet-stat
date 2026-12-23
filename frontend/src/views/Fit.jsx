@@ -69,7 +69,11 @@ function PlanCard({ title, sub, chips, total, parts, perNode, options, sizeOf, c
           <span className="lo-name">{p.it.label}</span>
           <span className="kv-val">{gb(p.mem)}</span>
           <span className="chip chip-muted">{p.text}</span>
-          {p.it.tok_s && <span className="kv-val">~{Math.round(p.it.tok_s)} tok/s</span>}
+          {p.it.tok_s && <span className="kv-val" title={`median, ${p.it.tok_s_source}`}>~{Math.round(p.it.tok_s)} tok/s</span>}
+          {p.it.engine === 'vllm' && p.text === 'measured' && (
+            <span className="chip chip-muted" title="vLLM reserves this up front (--gpu-memory-utilization): weights plus a KV-cache budget. Lower the setting to share the GPU; less KV cache = fewer parallel requests / shorter contexts.">
+              vLLM budget{p.it.weights_mib ? ` · weights ${gb(p.it.weights_mib)}, rest KV cache` : ''}
+            </span>)}
           <button className="lo-x" onClick={() => onRemove(p.it)} title="Remove">×</button>
           {p.it.note && <div className="card-sub lo-note">{p.it.note}</div>}
         </div>

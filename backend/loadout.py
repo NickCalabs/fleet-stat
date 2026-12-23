@@ -150,6 +150,7 @@ def build_loadout(cfg, state, model_status):
                     "power_w": g.get("power_w"), "blocks": dev_blocks})
         o = (state.get("ollama") or {}).get(nid)
         if o and "sizes" in o and not out["devices"]:
+            on_gpu = o.get("on_gpu")
             blocks = []
             for name, size in o["sizes"].items():
                 m = next((x for x in cfg["models"] if x.get("ollama_model") == name), None)
@@ -161,7 +162,10 @@ def build_loadout(cfg, state, model_status):
             blocks.sort(key=lambda b: -b["mem_mib"])
             total = n.get("mem_gb")
             out["devices"].append({
-                "name": "System memory (ollama)", "kind": "ram", "unified": True,
+                "name": ("Unified memory · ollama on GPU" if on_gpu
+                         else "Unified memory · ollama (partly on CPU)" if on_gpu is False
+                         else "Unified memory · ollama"),
+                "kind": "ram", "unified": True,
                 "mem_total_mib": total * 1024 if total else None,
                 "mem_used_mib": sum(b["mem_mib"] for b in blocks),
                 "util_pct": None, "temp_c": None, "power_w": None, "blocks": blocks})
