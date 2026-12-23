@@ -193,9 +193,11 @@ class Store:
                     (model, node, kind, mem, tps, now, now, peak))
             self._con.commit()
 
-    def speeds(self, days=7):  # median of the newest RECENT_SPEED_SAMPLES requests
-        """{model: (tok/s, how)} from LiteLLM request timings. Streamed requests
-        give pure generation speed; else whole-request speed (includes prefill)."""
+    def speeds(self, days=7):
+        """{model: (tok/s, how)}. Best source first: the latest eval that measured
+        generation speed (controlled conditions); else the median of the newest
+        streamed requests (pure generation); else of the newest whole requests
+        (includes prompt processing). Newest-first so a swapped build shows fast."""
         import statistics
         since = time.time() - days * 86400
         with self._lock:
@@ -204,19 +206,28 @@ class Store:
                           end_ts - start_ts FROM requests
                    WHERE start_ts > ? AND completion_tokens >= 100 AND status = 'success'
                      AND end_ts > start_ts ORDER BY start_ts DESC""", (since,)).fetchall()
+            ev = self._con.execute(
+                """SELECT model, score, suite FROM evals
+                   WHERE source = 'fleet' AND lower(metric) LIKE '%generation speed%'
+                     AND lower(coalesce(unit, '')) IN ('tok/s', 'tokens/s')
+                   ORDER BY ts DESC""").fetchall()
         stream, whole = {}, {}
         for m, toks, gen_s, tot_s in rows:
-            if len(whole.get(m, [])) >= RECENT_SPEED_SAMPLES:
-                continue      # newest requests only: a swapped build shows up fast
-            if gen_s and gen_s > 1:
+            if gen_s and gen_s > 1 and len(stream.get(m, [])) < RECENT_SPEED_SAMPLES:
                 stream.setdefault(m, []).append(toks / gen_s)
-            whole.setdefault(m, []).append(toks / tot_s)
+            if len(whole.get(m, [])) < RECENT_SPEED_SAMPLES:
+                whole.setdefault(m, []).append(toks / tot_s)
         out = {}
         for m in whole:
             if len(stream.get(m, [])) >= 3:
-                out[m] = (statistics.median(stream[m]), "streamed")
+                out[m] = (statistics.median(stream[m]), "streamed requests")
             elif len(whole[m]) >= 3:
-                out[m] = (statistics.median(whole[m]), "whole request")
+                out[m] = (statistics.median(whole[m]), "whole requests")
+        seen = set()
+        for m, score, suite in ev:
+            if m not in seen:
+                seen.add(m)
+                out[m] = (score, f"eval {suite}")
         return out
 
     def usage_by_backend(self):
