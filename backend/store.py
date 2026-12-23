@@ -40,6 +40,14 @@ CREATE TABLE IF NOT EXISTS session_reports (
   event TEXT, ts REAL NOT NULL, title TEXT, model TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_reports_ts ON session_reports(ts);
+CREATE TABLE IF NOT EXISTS evals (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL, model TEXT NOT NULL, repo TEXT, suite TEXT, metric TEXT, score REAL,
+  unit TEXT, higher_better INTEGER, n INTEGER, source TEXT, run_by TEXT,
+  notes TEXT, url TEXT, via_base TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_evals_model ON evals(model);
+CREATE TABLE IF NOT EXISTS hf_meta (repo TEXT PRIMARY KEY, meta TEXT, fetched REAL);
 CREATE TABLE IF NOT EXISTS profiles (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT,
   slots TEXT, modes TEXT, created REAL, updated REAL
@@ -204,6 +212,78 @@ class Store:
             elif len(whole[m]) >= 3:
                 out[m] = (statistics.median(whole[m]), "whole request")
         return out
+
+    def usage_by_backend(self):
+        """Per (alias, backend) usage: output tokens by window, requests, harnesses."""
+        now = time.time()
+        d1, d7, d30 = now - 86400, now - 7 * 86400, now - 30 * 86400
+        with self._lock:
+            rows = [dict(r) for r in self._con.execute(
+                """SELECT model_group, model,
+                     SUM(CASE WHEN start_ts > ? THEN completion_tokens ELSE 0 END) AS out_24h,
+                     SUM(CASE WHEN start_ts > ? THEN completion_tokens ELSE 0 END) AS out_7d,
+                     SUM(CASE WHEN start_ts > ? THEN completion_tokens ELSE 0 END) AS out_30d,
+                     SUM(completion_tokens) AS out_all, SUM(prompt_tokens) AS in_all,
+                     SUM(CASE WHEN start_ts > ? THEN 1 ELSE 0 END) AS requests_30d,
+                     COUNT(*) AS requests_all, MAX(start_ts) AS last_used, MIN(start_ts) AS first_used
+                   FROM requests GROUP BY model_group, model""", (d1, d7, d30, d30))]
+            hs = self._con.execute(
+                """SELECT model_group, model, harness, COUNT(*) FROM requests
+                   WHERE start_ts > ? GROUP BY 1, 2, 3""", (d30,)).fetchall()
+        by = {(r["model_group"], r["model"]): r for r in rows}
+        for g, m, h, n in hs:
+            r = by.get((g, m))
+            if r is not None:
+                r.setdefault("harnesses", {})[h or "other"] = n
+        return rows
+
+    def add_evals(self, rows):
+        with self._lock:
+            self._con.executemany(
+                """INSERT INTO evals (ts, model, repo, suite, metric, score, unit, higher_better,
+                                      n, source, run_by, notes, url, via_base)
+                   VALUES (:ts, :model, :repo, :suite, :metric, :score, :unit, :higher_better,
+                           :n, :source, :run_by, :notes, :url, :via_base)""", rows)
+            self._con.commit()
+        return len(rows)
+
+    def get_evals(self, model=None):
+        q, args = "SELECT * FROM evals", ()
+        if model:
+            q, args = q + " WHERE model = ?", (model,)
+        with self._lock:
+            return [dict(r) for r in self._con.execute(q + " ORDER BY ts DESC", args)]
+
+    def delete_evals(self, ids):
+        with self._lock:
+            n = self._con.executemany("DELETE FROM evals WHERE id = ?", [(i,) for i in ids]).rowcount
+            self._con.commit()
+        return n
+
+    def set_hf(self, repo, meta, results):
+        import json
+        now = time.time()
+        with self._lock:
+            self._con.execute("INSERT OR REPLACE INTO hf_meta (repo, meta, fetched) VALUES (?,?,?)",
+                              (repo, json.dumps(meta), now))
+            self._con.execute("DELETE FROM evals WHERE source = 'public' AND repo = ?", (repo,))
+            self._con.executemany(
+                """INSERT INTO evals (ts, model, repo, suite, metric, score, source, notes, url, via_base)
+                   VALUES (?,?,?,?,?,?,'public',?,?,?)""",
+                [(now, repo, repo, r.get("suite"), r.get("metric"), r["score"], r.get("notes"),
+                  r.get("url"), r.get("via_base")) for r in results])
+            self._con.commit()
+
+    def hf_age(self, repo):
+        with self._lock:
+            r = self._con.execute("SELECT fetched FROM hf_meta WHERE repo = ?", (repo,)).fetchone()
+        return r[0] if r else 0
+
+    def hf_meta(self):
+        import json
+        with self._lock:
+            rows = self._con.execute("SELECT repo, meta FROM hf_meta").fetchall()
+        return {r[0]: json.loads(r[1]) for r in rows if r[1] and "missing" not in r[1]}
 
     def get_profiles(self):
         import json

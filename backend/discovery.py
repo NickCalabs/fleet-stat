@@ -231,6 +231,12 @@ class Discovery:
                     for m, (st, _) in zip(cfg_probe, cfg_res):
                         self.state["discovery"]["models"][m["name"]] = {**st, "engine": m["engine"]}
                     self.state["discovery"]["routes"] = routes(rows)
+                    be = {}
+                    for row in rows:
+                        mdl = (row.get("litellm_params") or {}).get("model")
+                        if row.get("model_name") and mdl:
+                            be.setdefault(row["model_name"], []).append(mdl)
+                    self.state["discovery"]["backends"] = be
                 except Exception as e:
                     self.state["discovery"] = {**self.state.get("discovery", {}), "error": str(e)}
                     log.warning("model discovery failed: %s", e)

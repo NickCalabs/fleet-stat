@@ -13,7 +13,9 @@ from fastapi.staticfiles import StaticFiles
 from .config import load_config
 from .events import LEVELS, Detector, normalize_ingest
 from .pollers import start_pollers, state
+from .catalog import build_catalog
 from .fit import build_fit, record_observations
+from . import hf as hf_mod
 from .profiles import build_profiles, slug
 from .loadout import build_loadout
 from .sessions import build_sessions
@@ -44,6 +46,7 @@ async def lifespan(app):
         pass
     tasks = start_pollers(cfg, store)
     tasks.append(asyncio.create_task(Detector(cfg, store).run()))
+    tasks.append(asyncio.create_task(hf_mod.run(store, lambda: _catalog()["repos"])))
     yield
     for t in tasks:
         t.cancel()
@@ -310,6 +313,58 @@ def api_loadout():
 @app.get("/api/fit")
 def api_fit():
     return build_fit(cfg, store, _loadout())
+
+
+def _catalog():
+    lo = _loadout()
+    return build_catalog(cfg, store, state, lo, build_fit(cfg, store, lo),
+                         (state.get("discovery") or {}).get("backends") or {})
+
+
+@app.get("/api/models")
+def api_models():
+    """One row per model: disk, placement, usage, speed, our evals, public benchmarks."""
+    return _catalog()
+
+
+EVAL_FIELDS = ("model", "repo", "suite", "metric", "score", "unit", "higher_better", "n",
+               "run_by", "notes", "url", "ts")
+
+
+@app.post("/api/evals")
+def api_evals_post(payload: dict = Body(...), authorization: str = Header(default=None)):
+    """Eval results from any harness/agent. Body: one result or {"results": [...]}.
+    Each: model (FleetStat/LiteLLM name, alias, or HF repo), suite, metric, score;
+    optional unit, higher_better (default true), n, run_by, notes, url, ts."""
+    want = (cfg.get("events") or {}).get("ingest_token")
+    if want and not hmac.compare_digest(_bearer(authorization) or "", want):
+        raise HTTPException(401, "bad ingest token")
+    items = payload.get("results") if isinstance(payload.get("results"), list) else [payload]
+    rows = []
+    for it in items:
+        if not it.get("model") or not it.get("suite") or it.get("score") is None:
+            raise HTTPException(400, "each result needs model, suite and score")
+        r = {k: it.get(k) for k in EVAL_FIELDS}
+        r["score"] = float(r["score"])
+        r["ts"] = float(r["ts"] or time.time())
+        r["higher_better"] = 0 if it.get("higher_better") is False else 1
+        r["metric"] = r["metric"] or "score"
+        r["source"], r["via_base"] = "fleet", None
+        rows.append(r)
+    return {"ok": True, "inserted": store.add_evals(rows)}
+
+
+@app.get("/api/evals")
+def api_evals_get(model: str = Query(default=None)):
+    return {"evals": [e for e in store.get_evals(model) if e["source"] == "fleet"]}
+
+
+@app.delete("/api/evals")
+def api_evals_delete(payload: dict = Body(...), authorization: str = Header(default=None)):
+    want = (cfg.get("events") or {}).get("ingest_token")
+    if want and not hmac.compare_digest(_bearer(authorization) or "", want):
+        raise HTTPException(401, "bad ingest token")
+    return {"ok": True, "deleted": store.delete_evals([int(i) for i in payload.get("ids") or []])}
 
 
 @app.get("/api/profiles")

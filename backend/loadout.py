@@ -138,7 +138,8 @@ def build_loadout(cfg, state, model_status):
                                                or p.get("model_arg") or p.get("exe") or "process")
                     b = blocks.setdefault(key, {"label": key, "model": m["name"] if m else None,
                                                 "mem_mib": 0.0, "ct": p.get("ct_name"),
-                                                "endpoint": ep})
+                                                "endpoint": ep, "args": []})
+                    b["args"] += [a for a in (p.get("model_arg"), p.get("served_name")) if a]
                     b["mem_mib"] += p.get("mem_mib") or 0
                     b["endpoint"] = b["endpoint"] or ep
                 dev_blocks = []

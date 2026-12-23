@@ -169,3 +169,28 @@ SSH access) lists Hugging Face caches (`hf`, any user) and plain model folders
 node keeps its last inventory. Ollama nodes are read by Fleet Stat directly.
 (`collect-hf-cache.sh` is the older, HF-only version.)
 
+## Library: every model, its use and its scores
+
+The **Library** tab (`GET /api/models`) has one row per model: which disks hold
+its weights, where it is loaded now and its GPU footprint, output tokens
+(24h / 7d / 30d / all time, attributed to the backend that actually answered, so
+a re-pointed alias never inherits an old model's history), speed, our evals and
+public benchmarks. Backends no longer routed show as *retired*; aliases LiteLLM
+still routes to a dead server show as *routed, not answering*.
+
+**Our evals.** Any harness or agent can post results:
+
+    POST /api/evals   Authorization: Bearer <events.ingest_token>
+    {"model": "My-Model", "suite": "my-suite", "metric": "pass rate",
+     "score": 92.5, "unit": "%", "higher_better": true, "n": 200,
+     "run_by": "eval agent", "notes": "...", "url": "..."}
+
+(`{"results": [...]}` for several; `GET /api/evals?model=`; `DELETE /api/evals
+{"ids": [...]}`.) Use the same suite and metric names across models: the
+"How they stack up" table compares any suite at least two models share.
+
+**Public benchmarks** come from Hugging Face once a day: the card's
+`model-index`, else the README's benchmark tables (markdown or HTML), taking
+only the column named after the model. Repos without scores fall back to their
+`base_model`'s, marked °. Only public repo ids are requested; no token is sent.
+
