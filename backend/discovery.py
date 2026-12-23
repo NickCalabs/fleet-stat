@@ -24,6 +24,9 @@ VLLM_GAUGES = {
     "vllm:gpu_cache_usage_perc": "kv",
 }
 VLLM_COUNTERS = {"vllm:prompt_tokens_total": "prompt", "vllm:generation_tokens_total": "gen"}
+# llama.cpp llama-server --metrics
+LLAMACPP = {"llamacpp:requests_processing": "running", "llamacpp:requests_deferred": "waiting",
+            "llamacpp:tokens_predicted_total": "gen", "llamacpp:prompt_tokens_total": "prompt"}
 
 
 def _endpoint(api_base):
@@ -112,21 +115,25 @@ def routes(rows):
 
 
 def parse_metrics(text):
-    vals, seen = {}, False
+    """-> (engine or None, values). Understands vLLM and llama.cpp."""
+    vals, engine = {}, None
     for line in text.splitlines():
-        if not line.startswith("vllm:"):
+        if line.startswith("vllm:"):
+            engine = "vllm"
+        elif line.startswith("llamacpp:"):
+            engine = "llama.cpp"
+        else:
             continue
-        seen = True
         key, _, rest = line.partition(" ")
         metric = key.split("{")[0]
         try:
             v = float(rest.split()[0])
         except (ValueError, IndexError):
             continue
-        field = VLLM_GAUGES.get(metric) or VLLM_COUNTERS.get(metric)
+        field = VLLM_GAUGES.get(metric) or VLLM_COUNTERS.get(metric) or LLAMACPP.get(metric)
         if field:
             vals[field] = vals.get(field, 0.0) + v
-    return seen, vals
+    return engine, vals
 
 
 class Discovery:
@@ -147,7 +154,7 @@ class Discovery:
                 st["up"] = True
                 st["served_model"] = data[0].get("root") or data[0].get("id")
                 st["served_id"] = data[0].get("id")
-                st["ctx_live"] = data[0].get("max_model_len")
+                st["ctx_live"] = data[0].get("max_model_len") or (data[0].get("meta") or {}).get("n_ctx")
         except Exception:
             pass
         if not st["up"]:
@@ -155,9 +162,9 @@ class Discovery:
         try:
             r = await client.get(f"{g['base']}/metrics", timeout=4)
             if r.status_code == 200:
-                seen, vals = parse_metrics(r.text)
-                if seen:
-                    st["engine"] = "vllm"
+                engine, vals = parse_metrics(r.text)
+                if engine:
+                    st["engine"] = engine
                     st["running"] = vals.get("running", 0)
                     st["waiting"] = vals.get("waiting", 0)
                     if "kv" in vals:
@@ -216,7 +223,13 @@ class Discovery:
                     groups = group_deployments(self.cfg, rows)
                     probes = await asyncio.gather(*[self._probe(client, g) for g in groups.values()])
                     status = {b: p[0] for b, p in zip(groups, probes)}
+                    cfg_probe = [m for m in self.cfg["_configured_models"]
+                                 if m.get("base_url") and m.get("engine") not in ("vllm", "ollama", "comfyui")]
+                    cfg_res = await asyncio.gather(*[self._probe(client, {"base": m["base_url"].rstrip("/").removesuffix("/v1")})
+                                                     for m in cfg_probe])
                     self._publish(groups, status)
+                    for m, (st, _) in zip(cfg_probe, cfg_res):
+                        self.state["discovery"]["models"][m["name"]] = {**st, "engine": m["engine"]}
                     self.state["discovery"]["routes"] = routes(rows)
                 except Exception as e:
                     self.state["discovery"] = {**self.state.get("discovery", {}), "error": str(e)}

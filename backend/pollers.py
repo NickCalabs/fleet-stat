@@ -153,9 +153,9 @@ def _assemble_prom(cfg, data):
             "hidden": bool(m.get("hidden")), "aliases": m.get("aliases") or [],
         }
         vi = m.get("vllm_instance")
-        if m.get("discovered"):
+        if m.get("discovered") or (m.get("base_url") and m.get("engine") not in ("vllm", "ollama", "comfyui")):
             entry.update(state["discovery"]["models"].get(m["name"]) or {"up": False})
-            entry["discovered"] = True
+            entry["discovered"] = bool(m.get("discovered"))
         elif m.get("engine") == "vllm" and vi:
             entry["up"] = up.get(vi, 0) == 1 and vi in v_running
             if vi in v_running:

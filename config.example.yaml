@@ -153,3 +153,11 @@ sessions:
 #       gpu-box: [Model-A, Model-B]
 #       group:deep: [Big-Model]
 
+# A model on another engine (e.g. llama.cpp llama-server with --metrics): give
+# base_url and FleetStat probes /v1/models + /metrics itself (queue, tok/s).
+#   - name: Small-Model-GGUF
+#     hosts: [apu-box]
+#     engine: llama.cpp
+#     base_url: "http://10.0.0.12:8081"
+#     ctx: 65536
+

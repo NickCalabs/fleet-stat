@@ -4,6 +4,7 @@ A profile maps plan slots to the models/jobs that should be loaded there:
   slots: {"buddha": [...], "group:deep": [...], "pve2": [...]}
   modes: {"deep": "linked" | "unlinked"}
 Profiles come from config.yaml `profiles:` (read-only) and from the UI (sqlite).
+Models on on-demand engines (ollama, ComfyUI) are ignored when matching.
 FleetStat never switches anything; it shows which profile matches what is
 loaded and, per machine, the command a node's `modes:` config gives for it.
 """
@@ -37,8 +38,18 @@ def _node_mode(cfg, node_id, keys):
     return None
 
 
+# Engines that load models by themselves when called (and unload when idle):
+# their presence or absence says nothing about which profile is active.
+ON_DEMAND_ENGINES = ("ollama", "comfyui")
+
+
+def on_demand(cfg):
+    return {m["name"] for m in cfg["models"] if m.get("engine") in ON_DEMAND_ENGINES}
+
+
 def compare(cfg, profile, cur_slots, cur_modes, labels):
     """Per-slot differences between a profile and what is loaded now."""
+    skip = on_demand(cfg)
     diffs = []
     for gid, mode in (profile.get("modes") or {}).items():
         if cur_modes.get(gid) and cur_modes[gid] != mode:
@@ -50,7 +61,8 @@ def compare(cfg, profile, cur_slots, cur_modes, labels):
             group_mode = (profile.get("modes") or {}).get(slot[6:], "linked")
             if group_mode != "linked":
                 continue
-        now = cur_slots.get(slot, [])
+        now = [k for k in cur_slots.get(slot, []) if k not in skip]
+        want = [k for k in want if k not in skip]
         if set(want) != set(now):
             d = {"slot": slot, "label": labels.get(slot, slot), "kind": "models",
                  "want": sorted(want), "now": sorted(now),
