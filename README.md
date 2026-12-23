@@ -159,3 +159,13 @@ command that prints one JSON line with a `profile` field; the tab shows it as
 the node's active profile. Ollama nodes need no collector (set `mem_gb` on the
 node for the bar total). Optional `jobs` show a systemd unit and a status JSON
 file per node.
+
+## Library: which weights are on which disk
+
+`clients/collector/collect-library.py` (cron, every few hours, from a box with
+SSH access) lists Hugging Face caches (`hf`, any user) and plain model folders
+(`dirs`, e.g. GGUF files in /opt/models) per node and posts them to
+`/api/library/inventory`. See its docstring for `library.json`. An unreachable
+node keeps its last inventory. Ollama nodes are read by Fleet Stat directly.
+(`collect-hf-cache.sh` is the older, HF-only version.)
+

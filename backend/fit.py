@@ -9,6 +9,7 @@ Footprint sources, best first:
 import time
 
 ESTIMATE_FACTOR = 1.2   # weights + KV cache / activations headroom
+FIXED_ENGINES = ("vllm", "llama.cpp")   # pre-allocate their memory at start
 
 
 def record_observations(store, loadout):
@@ -21,6 +22,8 @@ def record_observations(store, loadout):
             for b in d["blocks"]:
                 if b["mem_mib"] < 32:
                     continue          # idle CUDA context, not a footprint
+                if b["kind"] != "model" and not b.get("ct"):
+                    continue          # unmatched engine process (e.g. mid-swap): not a catalogue item
                 tps = None   # speed comes from LiteLLM request timings (store.speeds)
                 rows.append((b.get("model") or b["label"], n["id"], b["mem_mib"], tps,
                              b["kind"]))
@@ -57,7 +60,10 @@ def build_fit(cfg, store, loadout):
     # 1. measured
     for r in store.footprints():
         it = item(r["model"], kind=r["kind"] or "model")
-        it["per_node"][r["node"]] = {"mem_mib": r.get("peak_mib") or r["mem_mib"],
+        # vLLM / llama.cpp reserve a fixed block at start: the latest size is the
+        # footprint (a peak would keep restart overlaps). Others grow with load: peak.
+        fixed = (models.get(r["model"]) or {}).get("engine") in FIXED_ENGINES
+        it["per_node"][r["node"]] = {"mem_mib": r["mem_mib"] if fixed else (r.get("peak_mib") or r["mem_mib"]),
                                      "current_mib": r["mem_mib"], "source": "measured",
                                      "last_seen": r["last_seen"]}
 

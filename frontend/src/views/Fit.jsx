@@ -37,6 +37,22 @@ function onGroup(it, members) {
   return { mem, text: mem == null ? 'size unknown' : 'untested split', here: false }
 }
 
+// Dropdown order: what fits in the free space first (tested here, then biggest),
+// then what fits only if something is removed, then what is too big anyway.
+function groupOptions(options, sizeOf, free, cap) {
+  const rows = options.map((it) => ({ it, f: sizeOf(it) }))
+  const rank = (r) => [r.f.here ? 0 : 1, -(r.f.mem || 0)]
+  const sort = (a, b) => { const x = rank(a), y = rank(b); return x[0] - y[0] || x[1] - y[1] }
+  const groups = [
+    { label: `Fits in the free space (${gb(Math.max(0, free))})`, items: rows.filter((r) => r.f.mem != null && r.f.mem <= free) },
+    { label: 'Fits only if you remove something', items: rows.filter((r) => r.f.mem != null && r.f.mem > free && r.f.mem <= cap) },
+    { label: 'Too big for this machine', items: rows.filter((r) => r.f.mem != null && r.f.mem > cap) },
+    { label: 'Size unknown', items: rows.filter((r) => r.f.mem == null) },
+  ]
+  groups.forEach((g) => g.items.sort(sort))
+  return groups
+}
+
 function PlanCard({ title, sub, chips, total, parts, perNode, options, sizeOf, colors, onAdd, onRemove, note }) {
   const used = parts.reduce((a, p) => a + (p.mem || 0), 0)
   const cap = total || used || 1
@@ -80,11 +96,16 @@ function PlanCard({ title, sub, chips, total, parts, perNode, options, sizeOf, c
       ))}
       {note && <div className="card-sub" style={{ margin: 0 }}>{note}</div>}
       <select className="lo-add" value="" onChange={(e) => e.target.value && onAdd(options.find((o) => o.key === e.target.value))}>
-        <option value="">+ add a model or job…</option>
-        {options.map((it) => {
-          const f = sizeOf(it)
-          return <option key={it.key} value={it.key}>{it.label} — {gb(f.mem)}{f.here ? '' : ` (${f.text})`}</option>
-        })}
+        <option value="">{`+ add a model or job… (${gb(Math.max(0, cap - used))} free)`}</option>
+        {groupOptions(options, sizeOf, cap - used, cap).map((g) => g.items.length > 0 && (
+          <optgroup key={g.label} label={g.label}>
+            {g.items.map(({ it, f }) => (
+              <option key={it.key} value={it.key}>
+                {it.label} — {gb(f.mem)}{it.tok_s ? ` · ~${Math.round(it.tok_s)} tok/s` : ''}{f.here ? '' : ` (${f.text})`}
+              </option>
+            ))}
+          </optgroup>
+        ))}
       </select>
     </div>
   )

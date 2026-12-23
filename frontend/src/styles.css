@@ -232,8 +232,9 @@ table.totals { width: 100%; border-collapse: collapse; overflow-x: auto; }
 
 /* Loadout */
 .lo { display: flex; flex-direction: column; gap: 12px; }
-.lo-nodes { display: grid; gap: 12px; grid-template-columns: 1fr; }
-@media (min-width: 1100px) { .lo-nodes { grid-template-columns: 1fr 1fr; } }
+.lo-nodes { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.lo-nodes > * { min-width: 0; }
+@media (min-width: 1100px) { .lo-nodes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .lo-dev { display: flex; flex-direction: column; gap: 8px; }
 .lo-dev-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--muted); flex-wrap: wrap; }
 .lo-bar { display: flex; height: 26px; border-radius: 6px; overflow: hidden; background: var(--grid); gap: 2px; }
@@ -254,7 +255,7 @@ table.totals { width: 100%; border-collapse: collapse; overflow-x: auto; }
   border-radius: 6px; width: 24px; height: 22px; cursor: pointer; line-height: 1; }
 .lo-x:hover { color: #fff; }
 .lo-note { flex-basis: 100%; margin: -4px 0 0 20px; }
-.lo-add { background: var(--surface); color: var(--muted); border: 1px dashed var(--border);
+.lo-add { width: 100%; min-width: 0; max-width: 100%; background: var(--surface); color: var(--muted); border: 1px dashed var(--border);
   border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
 .btn { background: none; border: 1px solid var(--border); color: inherit; border-radius: 8px;
   padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
@@ -269,3 +270,5 @@ table.totals { width: 100%; border-collapse: collapse; overflow-x: auto; }
 .pf-diff { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); padding-left: 18px; }
 .pf-diff .kv-label { min-width: 90px; }
 .pf-cmd { background: var(--grid); border-radius: 5px; padding: 1px 6px; font-size: 12px; color: #fff; }
+.lo-name { overflow-wrap: anywhere; }
+.lo .card { min-width: 0; }
