@@ -139,3 +139,17 @@ sessions:
 #     mem_gb: {gpu-box: 85}      # GPU memory it takes on that node
 #     tok_s: 25                  # single-stream speed
 #     note: "free text shown in the planner"
+
+# Optional: what a node-local mode switch loads, so Profiles can name the command.
+# (Add under a node.)  modes:
+#   - {name: chat, models: [Model-A, Model-B], command: "my-mode chat"}
+#
+# Optional read-only fleet profiles (more can be saved from the Fit tab).
+# Slots are node ids, or "group:<cluster>" for models split across linked nodes.
+# profiles:
+#   - name: Everyday
+#     modes: {deep: linked}
+#     slots:
+#       gpu-box: [Model-A, Model-B]
+#       group:deep: [Big-Model]
+

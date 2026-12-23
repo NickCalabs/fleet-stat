@@ -14,6 +14,7 @@ from .config import load_config
 from .events import LEVELS, Detector, normalize_ingest
 from .pollers import start_pollers, state
 from .fit import build_fit, record_observations
+from .profiles import build_profiles, slug
 from .loadout import build_loadout
 from .sessions import build_sessions
 from .store import Store
@@ -309,6 +310,33 @@ def api_loadout():
 @app.get("/api/fit")
 def api_fit():
     return build_fit(cfg, store, _loadout())
+
+
+@app.get("/api/profiles")
+def api_profiles():
+    """Named fleet loadouts and which one matches what is loaded now. Read-only
+    with respect to the fleet: nothing here starts or stops a model."""
+    return build_profiles(cfg, store, build_fit(cfg, store, _loadout()))
+
+
+@app.post("/api/profiles")
+def api_profiles_save(payload: dict = Body(...)):
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(400, "name required")
+    slots = {str(k): [str(x) for x in v] for k, v in (payload.get("slots") or {}).items()}
+    modes = {str(k): v for k, v in (payload.get("modes") or {}).items()
+             if v in ("linked", "unlinked")}
+    pid = payload.get("id") or slug(name)
+    if pid.startswith("cfg-"):
+        raise HTTPException(400, "config profiles are read-only; save under a new name")
+    store.save_profile(pid, name, payload.get("note") or "", slots, modes)
+    return {"ok": True, "id": pid}
+
+
+@app.delete("/api/profiles/{pid}")
+def api_profiles_delete(pid: str):
+    return {"ok": True, "deleted": store.delete_profile(pid)}
 
 
 @app.post("/api/sessions/report")

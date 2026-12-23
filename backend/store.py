@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS session_reports (
   event TEXT, ts REAL NOT NULL, title TEXT, model TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_reports_ts ON session_reports(ts);
+CREATE TABLE IF NOT EXISTS profiles (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, note TEXT,
+  slots TEXT, modes TEXT, created REAL, updated REAL
+);
 CREATE TABLE IF NOT EXISTS footprints (
   model TEXT NOT NULL, node TEXT NOT NULL, kind TEXT,
   mem_mib REAL, tok_s REAL, first_seen REAL, last_seen REAL, peak_mib REAL,
@@ -200,6 +204,33 @@ class Store:
             elif len(whole[m]) >= 3:
                 out[m] = (statistics.median(whole[m]), "whole request")
         return out
+
+    def get_profiles(self):
+        import json
+        with self._lock:
+            rows = [dict(r) for r in self._con.execute("SELECT * FROM profiles ORDER BY name")]
+        for r in rows:
+            r["slots"] = json.loads(r["slots"] or "{}")
+            r["modes"] = json.loads(r["modes"] or "{}")
+        return rows
+
+    def save_profile(self, pid, name, note, slots, modes):
+        import json
+        now = time.time()
+        with self._lock:
+            self._con.execute(
+                """INSERT INTO profiles (id, name, note, slots, modes, created, updated)
+                   VALUES (?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name, note=excluded.note,
+                     slots=excluded.slots, modes=excluded.modes, updated=excluded.updated""",
+                (pid, name, note, json.dumps(slots), json.dumps(modes), now, now))
+            self._con.commit()
+
+    def delete_profile(self, pid):
+        with self._lock:
+            n = self._con.execute("DELETE FROM profiles WHERE id=?", (pid,)).rowcount
+            self._con.commit()
+        return n
 
     def footprints(self):
         with self._lock:

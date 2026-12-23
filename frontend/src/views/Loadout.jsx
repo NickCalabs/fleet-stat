@@ -82,7 +82,7 @@ function NodeRow({ n, colors }) {
       {n.devices.map((d, i) => (
         <div key={i} className="lo-dev">
           <div className="lo-dev-head">
-            <span>{d.name}{d.unified ? ' · unified memory' : ''}</span>
+            <span>{d.name}{d.unified && !/unified/i.test(d.device || d.name || '') ? ' · unified memory' : ''}</span>
             <span className="kv-val">
               {gb(d.mem_used_mib)} / {gb(d.mem_total_mib)}
               {d.util_pct != null && ` · ${Math.round(d.util_pct)}% busy`}
@@ -108,6 +108,8 @@ function NodeRow({ n, colors }) {
 
 export default function Loadout({ config }) {
   const { data, stale } = usePoll('/api/loadout', 10000)
+  const { data: prof } = usePoll('/api/profiles', 30000)
+  const activeProfile = prof?.profiles.find((p) => p.active)
   if (!data) return <div className="empty">{stale ? 'Loadout unavailable.' : 'Loading…'}</div>
   const names = [...(config?.models || []).map((m) => m.name)]
   data.nodes.forEach((n) => n.devices.forEach((d) => d.blocks.forEach((b) => {
@@ -117,6 +119,14 @@ export default function Loadout({ config }) {
   const colors = slotMap(names)
   return (
     <div className="lo">
+      {prof && (
+        <div className="chips">
+          <span className={`chip ${activeProfile ? 'chip-live' : 'chip-muted'}`}
+            title="Fleet profiles are listed on the Fit tab">
+            fleet profile: {activeProfile ? activeProfile.name : 'custom (no profile matches)'}
+          </span>
+        </div>
+      )}
       {data.collector.stale && (
         <div className="card card-slim"><span className="card-sub" style={{ margin: 0 }}>
           GPU collector has not reported recently. Per-process memory needs

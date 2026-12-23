@@ -90,10 +90,79 @@ function PlanCard({ title, sub, chips, total, parts, perNode, options, sizeOf, c
   )
 }
 
+function Profiles({ data, plan, modes, onShow, onSaved, viewing }) {
+  const [busy, setBusy] = useState(false)
+  if (!data) return null
+  const save = async () => {
+    const name = window.prompt('Name for this fleet profile (saves the plan shown below):')
+    if (!name) return
+    setBusy(true)
+    await fetch('/api/profiles', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, slots: plan, modes }) })
+    setBusy(false); onSaved()
+  }
+  const del = async (p) => {
+    if (!window.confirm(`Delete profile "${p.name}"?`)) return
+    await fetch('/api/profiles/' + encodeURIComponent(p.id), { method: 'DELETE' })
+    onSaved()
+  }
+  const active = data.profiles.find((p) => p.active)
+  return (
+    <div className="card card-slim">
+      <div className="card-head">
+        <span className="card-title">Fleet profiles</span>
+        <span className="chips">
+          <span className={`chip ${active ? 'chip-live' : 'chip-muted'}`}>
+            now: {active ? active.name : 'custom (no profile matches)'}
+          </span>
+          <button className="btn" disabled={busy} onClick={save}>Save plan as profile</button>
+        </span>
+      </div>
+      <div className="card-sub" style={{ margin: 0 }}>
+        A profile is one loadout per machine. FleetStat does not switch anything: each profile lists
+        what differs from now and the command to run on that machine.
+      </div>
+      {data.profiles.map((p) => (
+        <div key={p.id} className={`pf-row ${viewing === p.id ? 'pf-viewing' : ''}`}>
+          <div className="pf-head">
+            <span className="status">
+              <span className="dot dot-sm" style={{ background: p.active ? STATUS.good : INK.muted }} />
+              <span className="lo-name">{p.name}</span>
+            </span>
+            {p.active && <span className="chip chip-live">active now</span>}
+            {p.source === 'config' && <span className="chip chip-muted" title="Defined in config.yaml">config</span>}
+            <span className="pf-btns">
+              <button className="btn" onClick={() => onShow(p)}>{viewing === p.id ? 'Shown below' : 'Show in planner'}</button>
+              {p.source === 'saved' && <button className="btn" onClick={() => del(p)}>Delete</button>}
+            </span>
+          </div>
+          {p.note && <div className="card-sub" style={{ margin: 0 }}>{p.note}</div>}
+          {p.diffs.map((d) => (
+            <div key={d.slot} className="pf-diff">
+              <span className="kv-label">{d.label}</span>
+              {d.kind === 'link'
+                ? <span>{d.want === 'linked' ? 'link the machines' : 'unlink the machines'} (now {d.now})</span>
+                : <span>
+                    {d.add.length > 0 && <>load {d.add.join(', ')}</>}
+                    {d.add.length > 0 && d.remove.length > 0 && '; '}
+                    {d.remove.length > 0 && <>stop {d.remove.join(', ')}</>}
+                  </span>}
+              {d.mode?.command && <code className="pf-cmd" title={`${d.label} mode: ${d.mode.name}`}>{d.mode.command}</code>}
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export default function Fit() {
   const { data, stale } = usePoll('/api/fit', 60000)
   const [edits, setEdits] = useState(() => load(KEY, {}))
   const [modes, setModes] = useState(() => load(MODE_KEY, {}))
+  const [bump, setBump] = useState(0)
+  const [viewing, setViewing] = useState(null)
+  const { data: profiles } = usePoll(`/api/profiles?b=${bump}`, 30000)
   useEffect(() => { localStorage.setItem(KEY, JSON.stringify(edits)) }, [edits])
   useEffect(() => { localStorage.setItem(MODE_KEY, JSON.stringify(modes)) }, [modes])
   const nodeCurrent = useMemo(() => data
@@ -118,8 +187,8 @@ export default function Fit() {
 
   const placed = [...new Set(Object.values(plan).flat())].filter((k) => items[k]?.kind === 'model')
   const colors = slotMap([...placed, ...data.items.map((i) => i.key).filter((k) => !placed.includes(k))])
-  const add = (slot, it) => setEdits((e) => ({ ...e, [slot]: [...new Set([...(plan[slot] || []), it.key])] }))
-  const remove = (slot, it) => setEdits((e) => ({ ...e, [slot]: (plan[slot] || []).filter((k) => k !== it.key) }))
+  const add = (slot, it) => setViewing(null) || setEdits((e) => ({ ...e, [slot]: [...new Set([...(plan[slot] || []), it.key])] }))
+  const remove = (slot, it) => setViewing(null) || setEdits((e) => ({ ...e, [slot]: (plan[slot] || []).filter((k) => k !== it.key) }))
   const changed = Object.keys(edits).some((s) =>
     JSON.stringify([...edits[s]].sort()) !== JSON.stringify([...(current[s] || [])].sort()))
     || data.groups.some((g) => modes[g.id] && modes[g.id] !== (g.linked ? 'linked' : 'unlinked'))
@@ -166,7 +235,7 @@ export default function Fit() {
           const stops = g.linked ? g.models : []
           cards.push(
             <PlanCard key={m} title={node.label} colors={colors}
-              sub={`${node.device}${node.unified ? ' · unified memory' : ''} · ${gb(node.total_mib)} · on its own`}
+              sub={`${node.device}${node.unified && !/unified/i.test(node.device || node.name || '') ? ' · unified memory' : ''} · ${gb(node.total_mib)} · on its own`}
               chips={i === 0 ? toggle : null} total={node.total_mib}
               parts={keys.map((k) => items[k]).filter(Boolean).map((it) => ({ it, ...onNode(it, m) }))}
               note={i === 0 && stops.length ? `Unlinking stops ${stops.join(', ')}; it needs all of ${g.label}.` : null}
@@ -180,7 +249,7 @@ export default function Fit() {
     const keys = plan[n.id] || []
     cards.push(
       <PlanCard key={n.id} title={n.label} colors={colors}
-        sub={`${n.device}${n.unified ? ' · unified memory' : ''} · ${gb(n.total_mib)}`}
+        sub={`${n.device}${n.unified && !/unified/i.test(n.device || n.name || '') ? ' · unified memory' : ''} · ${gb(n.total_mib)}`}
         total={n.total_mib}
         parts={keys.map((k) => items[k]).filter(Boolean).map((it) => ({ it, ...onNode(it, n.id) }))}
         options={data.items.filter((it) => !keys.includes(it.key))}
@@ -188,13 +257,17 @@ export default function Fit() {
         onAdd={(it) => add(n.id, it)} onRemove={(it) => remove(n.id, it)} />)
   })
 
+  const effModes = Object.fromEntries(data.groups.map((g) => [g.id, modeOf(g)]))
+  const showProfile = (pr) => { setEdits(pr.slots); setModes(pr.modes || {}); setViewing(pr.id) }
   return (
     <div className="lo">
+      <Profiles data={profiles} plan={plan} modes={effModes} viewing={viewing}
+        onShow={showProfile} onSaved={() => setBump((b) => b + 1)} />
       <div className="card card-slim">
         <div className="card-head">
           <span className="card-title">Plan a loadout</span>
           <button className="btn" disabled={!changed}
-            onClick={() => { setEdits({}); setModes({}) }}>Reset to what is loaded now</button>
+            onClick={() => { setEdits({}); setModes({}); setViewing(null) }}>Reset to what is loaded now</button>
         </div>
         <div className="card-sub" style={{ margin: 0 }}>
           Add or remove models per machine to see what fits. This only plans; nothing is loaded or stopped.
