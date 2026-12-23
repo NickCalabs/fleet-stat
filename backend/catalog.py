@@ -16,6 +16,30 @@ import re
 import time
 
 
+# Category of a benchmark / eval, by keyword (first match wins).
+CATEGORIES = [
+    ("Safety & refusals", r"refus|drift|harmless|unanswerable|steerab"),
+    ("Coding", r"swe|terminal|code|repo|livecode|codeforces|ojbench|fullstack|dsbench|cybergym|vision2web"),
+    ("Agents & tool use", r"osworld|webarena|android|tool|tau\d|claw|mcp|bfcl|browsecomp|widesearch|planning|agent|automation|cowork|jobbench|recreation|screenspot|vita|skillsbench|webbench|seal"),
+    ("Instruction following", r"ifbench|ifeval|multichallenge|maxife"),
+    ("Vision & documents", r"mmmu|mmbench|mmstar|ocr|docbench|doc|ai2d|charxiv|realworldqa|erqa|video|mvbench|mlvu|lvbench|vision|hallusion|countbench|refcoco|spatial|odinw|v\*|zerobench|vqa|slake|medxpert|nuscene|hypersim|sunrgbd|lingoqa|dynamath|mathvista|mmvu|vlms|tir-bench|mbct|hpct|vct"),
+    ("Reasoning & math", r"gpqa|hle|aime|hmmt|imo|math|reasoning"),
+    ("Knowledge & language", r"mmlu|c-eval|include|multilingual|wmt|nova|piqa|longbench|lcr|squad"),
+    ("Speed", r"throughput|speed|tok/s"),
+    ("Course notes", r"lesson|notes|transcri|course"),
+]
+
+
+def categorize(suite, metric=None, unit=None):
+    text = " ".join(x for x in (suite, metric, unit) if x).lower()
+    if (unit or "").lower() in ("tok/s", "tokens/s") or "speed" in (metric or "").lower():
+        return "Speed"
+    for name, pat in CATEGORIES:
+        if re.search(pat, text):
+            return name
+    return "Other"
+
+
 def norm(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
@@ -172,6 +196,7 @@ def build_catalog(cfg, store, state, loadout, fit, routes_backends):
                 key = key or E.find(d)
         if not key:
             continue
+        ev["category"] = ev.get("category") or categorize(ev.get("suite"), ev.get("metric"), ev.get("unit"))
         (E.rows[key]["public"] if ev["source"] == "public" else E.rows[key]["evals"]).append(ev)
     hf = store.hf_meta()
     for e in E.rows.values():

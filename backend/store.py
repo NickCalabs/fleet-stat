@@ -89,6 +89,9 @@ class Store:
                 self._con.execute("ALTER TABLE requests ADD COLUMN model_alias TEXT")
             if "error" not in cols:         # short error text for failed requests
                 self._con.execute("ALTER TABLE requests ADD COLUMN error TEXT")
+            ecols = {r[1] for r in self._con.execute("PRAGMA table_info(evals)")}
+            if "category" not in ecols:      # task type: Coding, Course notes, Speed, ...
+                self._con.execute("ALTER TABLE evals ADD COLUMN category TEXT")
             fcols = {r[1] for r in self._con.execute("PRAGMA table_info(footprints)")}
             if "peak_mib" not in fcols:
                 self._con.execute("ALTER TABLE footprints ADD COLUMN peak_mib REAL")
@@ -241,9 +244,9 @@ class Store:
         with self._lock:
             self._con.executemany(
                 """INSERT INTO evals (ts, model, repo, suite, metric, score, unit, higher_better,
-                                      n, source, run_by, notes, url, via_base)
+                                      n, source, run_by, notes, url, via_base, category)
                    VALUES (:ts, :model, :repo, :suite, :metric, :score, :unit, :higher_better,
-                           :n, :source, :run_by, :notes, :url, :via_base)""", rows)
+                           :n, :source, :run_by, :notes, :url, :via_base, :category)""", rows)
             self._con.commit()
         return len(rows)
 

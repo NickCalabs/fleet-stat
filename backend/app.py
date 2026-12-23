@@ -328,14 +328,15 @@ def api_models():
 
 
 EVAL_FIELDS = ("model", "repo", "suite", "metric", "score", "unit", "higher_better", "n",
-               "run_by", "notes", "url", "ts")
+               "run_by", "notes", "url", "ts", "category")
 
 
 @app.post("/api/evals")
 def api_evals_post(payload: dict = Body(...), authorization: str = Header(default=None)):
     """Eval results from any harness/agent. Body: one result or {"results": [...]}.
     Each: model (FleetStat/LiteLLM name, alias, or HF repo), suite, metric, score;
-    optional unit, higher_better (default true), n, run_by, notes, url, ts."""
+    optional unit, higher_better (default true), n, run_by, notes, url, ts, and
+    category (task type, e.g. "Coding", "Course notes"; guessed from the suite if absent)."""
     want = (cfg.get("events") or {}).get("ingest_token")
     if want and not hmac.compare_digest(_bearer(authorization) or "", want):
         raise HTTPException(401, "bad ingest token")

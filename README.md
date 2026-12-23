@@ -183,7 +183,8 @@ still routes to a dead server show as *routed, not answering*.
     POST /api/evals   Authorization: Bearer <events.ingest_token>
     {"model": "My-Model", "suite": "my-suite", "metric": "pass rate",
      "score": 92.5, "unit": "%", "higher_better": true, "n": 200,
-     "run_by": "eval agent", "notes": "...", "url": "..."}
+     "run_by": "eval agent", "notes": "...", "url": "...",
+     "category": "Coding"}      # optional; guessed from the suite name if absent
 
 (`{"results": [...]}` for several; `GET /api/evals?model=`; `DELETE /api/evals
 {"ids": [...]}`.) Use the same suite and metric names across models: the
