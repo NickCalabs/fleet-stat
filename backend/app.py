@@ -13,11 +13,13 @@ from fastapi.staticfiles import StaticFiles
 from .config import load_config
 from .events import LEVELS, Detector, normalize_ingest
 from .pollers import start_pollers, state
+from .fit import build_fit, record_observations
 from .loadout import build_loadout
 from .sessions import build_sessions
 from .store import Store
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+log = logging.getLogger("fleet-stat")
 
 cfg = load_config()
 store = Store(os.environ.get("FC_DB", "/data/fleet.db"))
@@ -35,6 +37,10 @@ def _bucket_for(hours):
 
 @asynccontextmanager
 async def lifespan(app):
+    try:   # last GPU snapshot, so a restart does not blank the Loadout tab
+        state["gpus"] = json.loads(store.get_meta("gpus_snapshot") or "null") or state["gpus"]
+    except ValueError:
+        pass
     tasks = start_pollers(cfg, store)
     tasks.append(asyncio.create_task(Detector(cfg, store).run()))
     yield
@@ -279,15 +285,30 @@ def api_gpus_ingest(payload: dict = Body(...),
     state["gpus"] = {"ts": time.time(),
                      "reports": {**state["gpus"].get("reports", {}), **reports},
                      "jobs": [j for j in payload.get("jobs") or [] if j.get("node") in known]}
+    store.set_meta("gpus_snapshot", json.dumps(state["gpus"]))
+    try:
+        if state["discovery"].get("ts"):   # models known; else blocks are unmatched
+            record_observations(store, _loadout())
+    except Exception as e:
+        log.warning("footprint record failed: %s", e)
     return {"ok": True, "nodes": sorted(reports)}
 
 
-@app.get("/api/loadout")
-def api_loadout():
+def _loadout():
     prom = state["prom"]
     status = {m["name"]: _fleet_model(m, prom) for m in cfg["models"]
               if prom["models"].get(m["name"])}
     return build_loadout(cfg, state, status)
+
+
+@app.get("/api/loadout")
+def api_loadout():
+    return _loadout()
+
+
+@app.get("/api/fit")
+def api_fit():
+    return build_fit(cfg, store, _loadout())
 
 
 @app.post("/api/sessions/report")

@@ -132,3 +132,10 @@ sessions:
   gap_seconds: 1800            # a >30 min silence starts a new session
   active_seconds: 300          # "active" = a request within the last 5 min
   window_hours_default: 6
+
+# Optional seeds for the Fit tab. Sizes FleetStat measures itself win over these.
+# catalog:
+#   - name: Big-Model-70B
+#     mem_gb: {gpu-box: 85}      # GPU memory it takes on that node
+#     tok_s: 25                  # single-stream speed
+#     note: "free text shown in the planner"

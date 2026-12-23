@@ -40,6 +40,11 @@ CREATE TABLE IF NOT EXISTS session_reports (
   event TEXT, ts REAL NOT NULL, title TEXT, model TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_reports_ts ON session_reports(ts);
+CREATE TABLE IF NOT EXISTS footprints (
+  model TEXT NOT NULL, node TEXT NOT NULL, kind TEXT,
+  mem_mib REAL, tok_s REAL, first_seen REAL, last_seen REAL, peak_mib REAL,
+  PRIMARY KEY (model, node)
+);
 CREATE TABLE IF NOT EXISTS session_request_map (
   request_id TEXT PRIMARY KEY, harness TEXT NOT NULL, session_id TEXT NOT NULL,
   ts REAL
@@ -72,6 +77,9 @@ class Store:
                 self._con.execute("ALTER TABLE requests ADD COLUMN model_alias TEXT")
             if "error" not in cols:         # short error text for failed requests
                 self._con.execute("ALTER TABLE requests ADD COLUMN error TEXT")
+            fcols = {r[1] for r in self._con.execute("PRAGMA table_info(footprints)")}
+            if "peak_mib" not in fcols:
+                self._con.execute("ALTER TABLE footprints ADD COLUMN peak_mib REAL")
 
     def upsert_requests(self, rows):
         if not rows:
@@ -145,6 +153,33 @@ class Store:
                   r.get("mtime"), r.get("quant"), r.get("params"), now)
                  for r in rows if r.get("id")])
             self._con.commit()
+
+    def record_footprints(self, rows):
+        """rows: (model, node, mem_mib, tok_s or None, kind). peak_mib = highest
+        use, decaying ~half a day per day so a model reconfigured smaller is
+        relearned; speed = smoothed single-stream samples."""
+        now = time.time()
+        with self._lock:
+            for model, node, mem, tps, kind in rows:
+                old = self._con.execute("SELECT tok_s, peak_mib FROM footprints WHERE model=? AND node=?",
+                                        (model, node)).fetchone()
+                peak = max(mem, (old["peak_mib"] or 0) * 0.9995) if old else mem
+                if tps and old and old["tok_s"]:
+                    tps = old["tok_s"] * 0.7 + tps * 0.3
+                elif not tps and old:
+                    tps = old["tok_s"]
+                self._con.execute(
+                    """INSERT INTO footprints (model, node, kind, mem_mib, tok_s, first_seen, last_seen, peak_mib)
+                       VALUES (?,?,?,?,?,?,?,?)
+                       ON CONFLICT(model, node) DO UPDATE SET kind=excluded.kind,
+                         mem_mib=excluded.mem_mib, tok_s=excluded.tok_s,
+                         last_seen=excluded.last_seen, peak_mib=excluded.peak_mib""",
+                    (model, node, kind, mem, tps, now, now, peak))
+            self._con.commit()
+
+    def footprints(self):
+        with self._lock:
+            return [dict(r) for r in self._con.execute("SELECT * FROM footprints")]
 
     def get_library(self):
         with self._lock:

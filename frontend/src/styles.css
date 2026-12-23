@@ -248,3 +248,14 @@ table.totals { width: 100%; border-collapse: collapse; overflow-x: auto; }
 .lo-name { font-weight: 600; }
 .lo-aliases { display: flex; gap: 4px; flex-wrap: wrap; }
 .chip-down { color: #d03b3b; border-color: rgba(208, 59, 59, 0.45); }
+
+.lo-seg-guess { background-image: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255,255,255,.18) 6px 12px); }
+.lo-x { margin-left: auto; background: none; border: 1px solid var(--border); color: var(--muted);
+  border-radius: 6px; width: 24px; height: 22px; cursor: pointer; line-height: 1; }
+.lo-x:hover { color: #fff; }
+.lo-note { flex-basis: 100%; margin: -4px 0 0 20px; }
+.lo-add { background: var(--surface); color: var(--muted); border: 1px dashed var(--border);
+  border-radius: 8px; padding: 6px 8px; font: inherit; font-size: 13px; }
+.btn { background: none; border: 1px solid var(--border); color: inherit; border-radius: 8px;
+  padding: 4px 10px; font: inherit; font-size: 12.5px; cursor: pointer; }
+.btn:disabled { opacity: .4; cursor: default; }
