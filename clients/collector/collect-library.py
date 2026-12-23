@@ -48,7 +48,8 @@ def run(t, cmd):
 
 
 def du(t, pattern):
-    out = run(t, f"du -sb --time --time-style=+%s {pattern} 2>/dev/null")
+    # -L: some HF caches keep files in a shared blobs/ dir behind symlinks
+    out = run(t, f"du -sbL --time --time-style=+%s {pattern} 2>/dev/null")
     if out is None:
         return None
     rows = []
