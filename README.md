@@ -195,3 +195,5 @@ still routes to a dead server show as *routed, not answering*.
 only the column named after the model. Repos without scores fall back to their
 `base_model`'s, marked °. Only public repo ids are requested; no token is sent.
 
+
+Client API reference (menubar app etc.): [docs/API.md](docs/API.md)

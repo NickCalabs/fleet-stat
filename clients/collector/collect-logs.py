@@ -138,8 +138,15 @@ def collect(target, window, ignore=None, after=0):
         msg = clean(raw)
         # collapse burst repeats (TP workers log the same line N times at once)
         sig = re.sub(r"\d+", "#", msg)
+        # one GPU fault makes the driver log dozens of different Xid lines in the
+        # same second: collapse them per Xid code, keeping the line naming the process
+        xid = re.search(r"Xid \([^)]*\): (\d+)", raw)
+        if xid:
+            sig = "xid-" + xid.group(1)
         if sig in seen and ts - seen[sig]["ts"] <= 5:
             seen[sig]["n"] += 1
+            if xid and "pid=" in raw and "pid=" not in seen[sig]["title"]:
+                seen[sig]["title"] = msg[:300]
             continue
         e = {"ts": ts, "node": node, "source": source, "kind": "log",
              "level": level_of(raw), "title": msg[:300],
