@@ -30,8 +30,16 @@ def _model_endpoints(cfg):
     return out
 
 
-def _match(cfg, node_id, ips, proc, endpoints, status):
+def _match(cfg, node_id, ips, proc, endpoints, status, ollama=None):
     """GPU process -> (model dict or None, endpoint (host, port) or None)."""
+    node = next((n for n in cfg["nodes"] if n["id"] == node_id), {})
+    ohp = _hostport(node.get("ollama_url"))
+    if ohp and ohp[1] in (proc.get("ports") or []) and (ollama or {}).get("sizes"):
+        # an ollama runner: pick the loaded model whose size is closest
+        sizes = ollama["sizes"]
+        name = min(sizes, key=lambda k: abs(sizes[k] / 2**20 - (proc.get("mem_mib") or 0)))
+        m = next((x for x in cfg["models"] if x.get("ollama_model") == name), None)
+        return (m or {"name": name, "aliases": [], "_ollama": True}), ohp
     for port in proc.get("ports") or []:
         for ip in ips:
             m = endpoints.get((ip, port))
@@ -57,6 +65,9 @@ def _match(cfg, node_id, ips, proc, endpoints, status):
 
 
 def _aliases(m, endpoint, routes):
+    if m and (m.get("ollama_model") or m.get("_ollama")):
+        # one ollama port serves every model there; only this model's own names
+        return [m["name"], *(m.get("aliases") or [])]
     if endpoint and f"{endpoint[0]}:{endpoint[1]}" in routes:
         return routes[f"{endpoint[0]}:{endpoint[1]}"]
     for hp, names in routes.items():
@@ -120,7 +131,8 @@ def build_loadout(cfg, state, model_status):
                 for p in rep.get("procs") or []:
                     if p.get("gpu_uuid") != g.get("uuid"):
                         continue
-                    m, ep = _match(cfg, nid, ips_of.get(nid, set()), p, endpoints, model_status)
+                    m, ep = _match(cfg, nid, ips_of.get(nid, set()), p, endpoints, model_status,
+                                   (state.get("ollama") or {}).get(nid))
                     key = m["name"] if m else (p.get("ct_name") or (f"CT {p['ct']}" if p.get("ct") else None)
                                                or p.get("served_name")
                                                or p.get("model_arg") or p.get("exe") or "process")
@@ -132,7 +144,8 @@ def build_loadout(cfg, state, model_status):
                 dev_blocks = []
                 for b in blocks.values():
                     st = model_status.get(b["model"]) or {}
-                    m = next((x for x in cfg["models"] if x["name"] == b["model"]), None)
+                    m = next((x for x in cfg["models"] if x["name"] == b["model"]), None) \
+                        or ({"name": b["model"], "aliases": []} if b["model"] else None)
                     ep = b.pop("endpoint")
                     b.update({"kind": "model" if m else "process",
                               "up": st.get("up") if m else True,

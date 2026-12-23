@@ -14,6 +14,8 @@ gpus.json:
   "targets": [
     {"node": "gpu-box", "ssh": "root@10.0.0.10",
      "status_cmd": "my-mode status --json"},          # optional: profile JSON
+    {"node": "apu-box", "ssh": "apu-box", "sudo": true}, # sudo -n: read other users'
+                                                       # /proc/*/fdinfo (AMD per-process VRAM)
     {"node": "hypervisor"}                             # no "ssh" = run locally
   ],
   "jobs": [                                             # optional background jobs
@@ -21,6 +23,8 @@ gpus.json:
      "status_file": "/path/status.json"}
   ]
 }
+NVIDIA GPUs are read with nvidia-smi; AMD GPUs (amdgpu, incl. APUs) from
+sysfs mem_info_vram_* plus per-process drm-memory-vram in /proc/<pid>/fdinfo.
 Per GPU process it sends memory, the listening ports of its process tree (to
 match it to a model endpoint), the LXC container it runs in, and the model
 argument from its command line. Full command lines are never sent.
@@ -48,6 +52,30 @@ for l in sh("nvidia-smi --query-gpu=%s --format=csv,noheader,nounits" % q).split
     gpus.append({"index": int(f[0]), "uuid": f[1], "name": f[2], "mem_used_mib": num(f[3]),
                  "mem_total_mib": num(f[4]), "util_pct": num(f[5]), "temp_c": num(f[6]),
                  "power_w": num(f[7])})
+amd_cards = {}
+if not gpus:
+    import glob
+    for dev in sorted(glob.glob("/sys/class/drm/card*/device")):
+        try:
+            total = int(open(dev + "/mem_info_vram_total").read())
+            used = int(open(dev + "/mem_info_vram_used").read())
+        except Exception:
+            continue
+        pdev = os.path.basename(os.path.realpath(dev))
+        if pdev in amd_cards: continue
+        def rd(path, div):
+            try: return int(open(glob.glob(path)[0]).read()) / div
+            except Exception: return None
+        name = "AMD GPU (amdgpu)"
+        for line in sh("lspci -s %s 2>/dev/null" % pdev).splitlines():
+            n2 = line.split(": ", 1)[-1].strip()
+            if n2 and not re.search(r"Device [0-9a-f]{4}", n2): name = n2
+        amd_cards[pdev] = len(gpus)
+        gpus.append({"index": len(gpus), "uuid": pdev, "name": name,
+                     "mem_used_mib": used / 2**20, "mem_total_mib": total / 2**20,
+                     "util_pct": rd(dev + "/gpu_busy_percent", 1),
+                     "temp_c": rd(dev + "/hwmon/hwmon*/temp1_input", 1000),
+                     "power_w": rd(dev + "/hwmon/hwmon*/power1_average", 1e6)})
 if any(g["mem_total_mib"] is None for g in gpus):          # unified memory (GB10 etc.)
     mt = re.search(r"MemTotal:\s+(\d+)", open("/proc/meminfo").read())
     for g in gpus:
@@ -68,11 +96,8 @@ cts = {}
 for l in sh("PATH=$PATH:/usr/sbin:/sbin pct list 2>/dev/null").splitlines()[1:]:
     f = l.split()
     if len(f) >= 3: cts[f[0]] = f[-1]
-procs = []
-for l in sh("nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory,process_name --format=csv,noheader,nounits").splitlines():
-    f = [x.strip() for x in l.split(",", 3)]
-    if len(f) < 4: continue
-    pid = int(f[0]); found = set(); chain = []; p = pid
+def describe(pid):
+    found = set(); chain = []; p = pid
     for _ in range(10):
         if p <= 1: break
         found |= ports.get(p, set()); chain.append(p); p = ppid(p)
@@ -88,10 +113,39 @@ for l in sh("nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory,process_na
         m = re.search(r"lxc(?:\.payload\.|/)(\d+)", open("/proc/%d/cgroup" % pid).read())
         ct = m.group(1) if m else None
     except Exception: pass
+    if model_arg and "/blobs/" in model_arg: model_arg = None   # ollama blob path says nothing
+    return {"ports": sorted(found), "served_name": served, "model_arg": model_arg,
+            "ct": ct, "ct_name": cts.get(ct) if ct else None}
+procs = []
+if amd_cards:
+    for pid_s in os.listdir("/proc"):
+        if not pid_s.isdigit(): continue
+        seen, vram, pdev = set(), 0, None
+        try: fds = os.listdir("/proc/%s/fdinfo" % pid_s)
+        except Exception: continue
+        for fd in fds:
+            try: txt = open("/proc/%s/fdinfo/%s" % (pid_s, fd)).read()
+            except Exception: continue
+            if "drm-driver:\tamdgpu" not in txt: continue
+            cid = re.search(r"drm-client-id:\s*(\d+)", txt)
+            if not cid or cid.group(1) in seen: continue
+            seen.add(cid.group(1))
+            m = re.search(r"drm-memory-vram:\s*(\d+) KiB", txt)
+            d = re.search(r"drm-pdev:\s*(\S+)", txt)
+            vram += int(m.group(1)) if m else 0
+            pdev = d.group(1) if d else pdev
+        if vram >= 64 * 1024:
+            pid = int(pid_s)
+            try: exe = open("/proc/%d/comm" % pid).read().strip()
+            except Exception: exe = ""
+            procs.append({"pid": pid, "gpu_uuid": pdev if pdev in amd_cards else next(iter(amd_cards)),
+                          "mem_mib": vram / 1024, "exe": exe, **describe(pid)})
+for l in sh("nvidia-smi --query-compute-apps=pid,gpu_uuid,used_memory,process_name --format=csv,noheader,nounits").splitlines():
+    f = [x.strip() for x in l.split(",", 3)]
+    if len(f) < 4: continue
+    pid = int(f[0])
     procs.append({"pid": pid, "gpu_uuid": f[1], "mem_mib": num(f[2]),
-                  "exe": os.path.basename(f[3].split()[0]) if f[3] else "",
-                  "ports": sorted(found), "served_name": served, "model_arg": model_arg,
-                  "ct": ct, "ct_name": cts.get(ct) if ct else None})
+                  "exe": os.path.basename(f[3].split()[0]) if f[3] else "", **describe(pid)})
 print(json.dumps({"gpus": gpus, "procs": procs}))
 '''
 
@@ -111,7 +165,7 @@ def run(target, cmd, stdin=None):
 
 def collect(target):
     rep = {"node": target["node"], "ts": time.time(), "ok": False}
-    out = run(target, "python3 -", stdin=PROBE)
+    out = run(target, "sudo -n python3 -" if target.get("sudo") else "python3 -", stdin=PROBE)
     try:
         rep.update(json.loads(out.strip().splitlines()[-1]))
         rep["ok"] = True
