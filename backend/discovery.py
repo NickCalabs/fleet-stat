@@ -101,6 +101,16 @@ def group_deployments(cfg, rows):
     return {b: g for b, g in groups.items() if not g["names"] <= set(known)}
 
 
+def routes(rows):
+    """{'host:port': [LiteLLM model names routed there]} for LAN endpoints."""
+    out = {}
+    for r in rows:
+        ep = _endpoint((r.get("litellm_params") or {}).get("api_base"))
+        if ep and r.get("model_name"):
+            out.setdefault(f"{ep[0]}:{ep[1]}", set()).add(r["model_name"])
+    return {k: sorted(v) for k, v in out.items()}
+
+
 def parse_metrics(text):
     vals, seen = {}, False
     for line in text.splitlines():
@@ -202,10 +212,12 @@ class Discovery:
                 try:
                     r = await client.get(f"{src['url']}/model/info", headers=headers, timeout=10)
                     r.raise_for_status()
-                    groups = group_deployments(self.cfg, r.json().get("data") or [])
+                    rows = r.json().get("data") or []
+                    groups = group_deployments(self.cfg, rows)
                     probes = await asyncio.gather(*[self._probe(client, g) for g in groups.values()])
                     status = {b: p[0] for b, p in zip(groups, probes)}
                     self._publish(groups, status)
+                    self.state["discovery"]["routes"] = routes(rows)
                 except Exception as e:
                     self.state["discovery"] = {**self.state.get("discovery", {}), "error": str(e)}
                     log.warning("model discovery failed: %s", e)

@@ -23,6 +23,7 @@ state = {
     "ollama": {},  # node_id -> {"loaded": [names], "ts": ...}
     "comfy": {},   # model name -> {"up", "running", "pending", "vram_*", ...}
     "discovery": {"ts": 0, "models": {}, "error": None},  # auto-found from LiteLLM
+    "gpus": {"ts": 0, "reports": {}, "jobs": []},  # pushed by collect-gpus.py
 }
 
 PROM_QUERIES = {
@@ -403,6 +404,8 @@ async def poll_ollama_nodes(cfg, store):
                     store.replace_inventory(node_id, "ollama", rows)
                     state["ollama"][node_id] = {
                         "loaded": [m["name"] for m in ps.get("models", [])],
+                        "sizes": {m["name"]: m.get("size_vram") or m.get("size") or 0
+                                  for m in ps.get("models", [])},
                         "ts": time.time(),
                     }
                 except Exception as e:

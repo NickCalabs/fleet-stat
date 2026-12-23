@@ -3,12 +3,14 @@ import { usePoll } from './api.js'
 import Events from './views/Events.jsx'
 import Fleet from './views/Fleet.jsx'
 import Library from './views/Library.jsx'
+import Loadout from './views/Loadout.jsx'
 import Sessions from './views/Sessions.jsx'
 import Usage from './views/Usage.jsx'
 import { STATUS, slotMap } from './theme.js'
 
 const TABS = [
   { id: 'fleet', label: 'Fleet' },
+  { id: 'loadout', label: 'Loadout' },
   { id: 'sessions', label: 'Sessions' },
   { id: 'usage', label: 'Usage' },
   { id: 'library', label: 'Library' },
@@ -80,6 +82,7 @@ export default function App() {
       </header>
       <main className={stale ? 'stale' : ''}>
         {tab === 'fleet' && <Fleet fleet={fleet} />}
+        {tab === 'loadout' && <Loadout config={config} />}
         {tab === 'sessions' && <Sessions harnessColors={harnessColors} />}
         {tab === 'usage' && <Usage config={config} labels={harnessLabels} />}
         {tab === 'library' && <Library />}

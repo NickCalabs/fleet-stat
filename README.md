@@ -143,3 +143,19 @@ LiteLLM, and its card appears (marked **auto**) with live status, queue and KV c
 No FleetStat or Prometheus change is needed. Add it under `models:` in `config.yaml`
 only when you want to set identity, aliases or cluster info. Endpoints that never
 answer stay hidden; a model that goes away keeps its card (down) for 24 h.
+
+## Loadout tab: what is on each GPU
+
+The **Loadout** tab shows, per machine, a memory bar split into one block per
+loaded model or job, the LiteLLM aliases each model answers to, and aliases
+whose server is down. Per-process GPU memory comes from
+`clients/collector/collect-gpus.py`, run every minute from a box with SSH access
+to the nodes (the dashboard never holds SSH keys):
+
+    * * * * * root /path/collect-gpus.py /path/gpus.json
+
+See the script's docstring for `gpus.json`. A target may set `status_cmd`, a
+command that prints one JSON line with a `profile` field; the tab shows it as
+the node's active profile. Ollama nodes need no collector (set `mem_gb` on the
+node for the bar total). Optional `jobs` show a systemd unit and a status JSON
+file per node.

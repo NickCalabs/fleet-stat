@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import load_config
 from .events import LEVELS, Detector, normalize_ingest
 from .pollers import start_pollers, state
+from .loadout import build_loadout
 from .sessions import build_sessions
 from .store import Store
 
@@ -263,6 +264,30 @@ def api_events_ingest(payload: dict = Body(...),
         raise HTTPException(401, "bad ingest token")
     events = normalize_ingest(payload)
     return {"ok": True, "received": len(events), "inserted": store.add_events(events)}
+
+
+@app.post("/api/gpus/ingest")
+def api_gpus_ingest(payload: dict = Body(...),
+                    authorization: str = Header(default=None)):
+    """Per-process GPU snapshot from clients/collector/collect-gpus.py."""
+    want = (cfg.get("events") or {}).get("ingest_token")
+    if want and not hmac.compare_digest(_bearer(authorization) or "", want):
+        raise HTTPException(401, "bad ingest token")
+    known = {n["id"] for n in cfg["nodes"]}
+    reports = {r["node"]: r for r in payload.get("reports") or []
+               if r.get("node") in known and r.get("ok")}
+    state["gpus"] = {"ts": time.time(),
+                     "reports": {**state["gpus"].get("reports", {}), **reports},
+                     "jobs": [j for j in payload.get("jobs") or [] if j.get("node") in known]}
+    return {"ok": True, "nodes": sorted(reports)}
+
+
+@app.get("/api/loadout")
+def api_loadout():
+    prom = state["prom"]
+    status = {m["name"]: _fleet_model(m, prom) for m in cfg["models"]
+              if prom["models"].get(m["name"])}
+    return build_loadout(cfg, state, status)
 
 
 @app.post("/api/sessions/report")
